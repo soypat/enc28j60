@@ -11,10 +11,22 @@ type Packet struct {
 	end    uint16
 }
 
+// maxRXPolls bounds NextPacket's wait for a frame to arrive. At 1ms
+// between polls this gives ~1s of headroom before reporting a deadline.
+const maxRXPolls = 1000
+
 func (d *Dev) NextPacket() (io.Reader, error) {
 	var err error
-	for d.read(EPKTCNT) == 0 { // loop until a packet is received.
+	got := false
+	for i := 0; i < maxRXPolls; i++ {
+		if d.read(EPKTCNT) != 0 {
+			got = true
+			break
+		}
 		time.Sleep(time.Millisecond)
+	}
+	if !got {
+		return nil, ErrRXDeadlineExceeded
 	}
 	p := &Packet{ic: d} // Weird bug when creating Packet before read loop. LLVM on AVR is buggy and ic will be nil afterwards.
 	// Set the read pointer to the start of the next packet
@@ -40,6 +52,7 @@ func (d *Dev) NextPacket() (io.Reader, error) {
 func (p *Packet) Discard() error {
 	if p.cursor != p.end {
 		p.cursor = p.end
+		p.ic.writeRXReadPtr(p.ic.nextPacketPtr)
 		p.ic.writeOp(BIT_FIELD_SET, ECON2, ECON2_PKTDEC)
 	}
 	return nil
@@ -61,10 +74,11 @@ func (p *Packet) Read(buff []byte) (n int, err error) {
 	// copy the packet from the receive buffer
 	p.ic.readBuffer(buff[:plen])
 	p.cursor += plen
-	// Move the RX read pointer to where we ended reading
-	p.ic.write16(ERXRDPTL, p.cursor)
-	if p.cursor == p.end { // minus CRC length
-		// decrement packet counter to indicate we are done with it.
+	if p.cursor == p.end {
+		// Free the RX buffer slot and decrement the packet counter only
+		// once the full packet has been consumed. Advancing ERXRDPT
+		// mid-packet risks letting the hardware overwrite unread bytes.
+		p.ic.writeRXReadPtr(p.ic.nextPacketPtr)
 		p.ic.writeOp(BIT_FIELD_SET, ECON2, ECON2_PKTDEC)
 		err = io.EOF
 	}

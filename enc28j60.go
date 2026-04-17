@@ -1,8 +1,6 @@
 package enc28j60
 
 import (
-	"net"
-
 	"time"
 )
 
@@ -29,8 +27,8 @@ type Dev struct {
 	tcursor uint16
 	// buf is a small buffer for small SPI packets like read/write command bytes and reading the Receive status vector
 	buf [6]byte
-	// mac address
-	macaddr net.HardwareAddr
+	// mac address (owned, copied from the caller's slice in Init)
+	macaddr [6]byte
 	// SPI bus (requires chip select to be usable).
 	bus spi
 }
@@ -49,8 +47,10 @@ func (d *Dev) Init(macaddr []byte) error {
 	if len(macaddr) != 6 {
 		return ErrBadMac
 	}
-	d.macaddr = macaddr
-	d.configure(macaddr)
+	copy(d.macaddr[:], macaddr)
+	if err := d.configure(d.macaddr[:]); err != nil {
+		return err
+	}
 	if d.GetRev() == 0 {
 		return ErrBadRev
 	}
@@ -71,7 +71,8 @@ func (d *Dev) readBuffer(data []byte) {
 func (d *Dev) writeBuffer(data []byte) {
 	d.enableCS()
 	d.buf[0] = WRITE_BUF_MEM
-	d.bus.Tx(append(d.buf[:1], data...), nil)
+	d.bus.Tx(d.buf[:1], nil)
+	d.bus.Tx(data, nil)
 	d.disableCS()
 }
 
@@ -80,7 +81,8 @@ func (d *Dev) writeBuffer(data []byte) {
 func (d *Dev) ResetChip() {
 	d.enableCS()
 	d.Bank = 255
-	d.bus.Tx([]byte{SOFT_RESET}, nil)
+	d.buf[0] = SOFT_RESET
+	d.bus.Tx(d.buf[:1], nil)
 	d.disableCS()
 }
 
@@ -92,7 +94,7 @@ func (d *Dev) clkOut(clk uint8) {
 // Init initializes communication and device.
 //
 // macaddr is of length 6.
-func (d *Dev) configure(macaddr []byte) {
+func (d *Dev) configure(macaddr []byte) error {
 	d.ResetChip()
 	time.Sleep(50 * time.Millisecond)
 
@@ -151,8 +153,10 @@ func (d *Dev) configure(macaddr []byte) {
 	d.write(MAIPGH, 0x0C)
 	// set inter-frame gap (back-to-back)
 	d.write(MABBIPG, 0x12)
-	// Set the maximum packet size which the controller will accept
-	// Do not send packets longer than MAX_FRAMELEN:
+	// Set the maximum packet size which the controller will accept.
+	// Both MAMXFLL and MAMXFLH must be written; MAMXFLL's reset value is
+	// 0x00, so skipping it silently caps max frame at MAX_FRAMELEN&0xFF00.
+	d.write(MAMXFLL, MAX_FRAMELEN&0xFF)
 	d.write(MAMXFLH, MAX_FRAMELEN>>8)
 	// do bank 3 stuff
 	// write MAC address
@@ -164,13 +168,16 @@ func (d *Dev) configure(macaddr []byte) {
 	d.write(MAADR1, macaddr[4])
 	d.write(MAADR0, macaddr[5])
 	// no loopback of transmitted frames
-	d.phyWrite(PHCON2, PHCON2_HDLDIS)
+	if err := d.phyWrite(PHCON2, PHCON2_HDLDIS); err != nil {
+		return err
+	}
 	// switch to bank 0
 	d.setBank(ECON1)
 	// enable interrutps
 	d.writeOp(BIT_FIELD_SET, EIE, EIE_INTIE|EIE_PKTIE)
 	// enable packet reception
 	d.writeOp(BIT_FIELD_SET, ECON1, ECON1_RXEN)
+	return nil
 }
 
 func (d *Dev) GetRev() uint8 {
@@ -236,8 +243,8 @@ func (d *Dev) PacketRecieve(packet []byte) (plen uint16) {
 		d.readBuffer(packet[:plen])
 	}
 	// Move the RX read pointer to the start of the next received packet
-	// This frees the memory we just read out
-	d.write16(ERXRDPTL, d.nextPacketPtr)
+	// (errata-compliant odd value) to free the memory we just read out.
+	d.writeRXReadPtr(d.nextPacketPtr)
 
 	// decrement the packet counter indicate we are done with this packet
 	d.writeOp(BIT_FIELD_SET, ECON2, ECON2_PKTDEC)

@@ -320,11 +320,12 @@ const (
 // start with recbuf at 0/
 const RXSTART_INIT = 0x0
 
-// receive buffer end
-const RXSTOP_INIT = (0x1FFF - 0x0600 - 1)
+// RX buffer end. Must be ODD so the ERXRDPT errata #14 workaround
+// (write nextPacketPtr-1, wrap to RXSTOP_INIT) always stores an odd value.
+const RXSTOP_INIT = 0x19FF
 
-// start TX buffer at 0x1FFF-0x0600, pace for one full ethernet frame (1536 bytes)
-const TXSTART_INIT = (0x1FFF - 0x0600)
+// TX buffer start. 1536 bytes, enough for max frame + control byte + 7-byte status vector.
+const TXSTART_INIT = 0x1A00
 
 // stp TX buffer at end of mem leaving space for status vector
 const TXSTOP_INIT = 0x1FFF

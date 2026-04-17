@@ -40,6 +40,7 @@ func (d *Dev) NextPacket() (io.Reader, error) {
 func (p *Packet) Discard() error {
 	if p.cursor != p.end {
 		p.cursor = p.end
+		p.ic.writeRXReadPtr(p.ic.nextPacketPtr)
 		p.ic.writeOp(BIT_FIELD_SET, ECON2, ECON2_PKTDEC)
 	}
 	return nil
@@ -61,10 +62,11 @@ func (p *Packet) Read(buff []byte) (n int, err error) {
 	// copy the packet from the receive buffer
 	p.ic.readBuffer(buff[:plen])
 	p.cursor += plen
-	// Move the RX read pointer to where we ended reading
-	p.ic.write16(ERXRDPTL, p.cursor)
-	if p.cursor == p.end { // minus CRC length
-		// decrement packet counter to indicate we are done with it.
+	if p.cursor == p.end {
+		// Free the RX buffer slot and decrement the packet counter only
+		// once the full packet has been consumed. Advancing ERXRDPT
+		// mid-packet risks letting the hardware overwrite unread bytes.
+		p.ic.writeRXReadPtr(p.ic.nextPacketPtr)
 		p.ic.writeOp(BIT_FIELD_SET, ECON2, ECON2_PKTDEC)
 		err = io.EOF
 	}

@@ -17,22 +17,32 @@ func (d *Dev) setBank(address uint8) {
 
 // readOp reads from a register defined in registers.go. It requires
 // the ENC28J60 Bank be set beforehand.
+//
+// For ETH registers the response is: [don't-care, DATA].
+// For MAC/MII registers (SPRD_MASK set) the response is: [don't-care, DUMMY, DATA]
+// per datasheet §4.2.1.
 func (d *Dev) readOp(op, address uint8) uint8 {
 	d.enableCS()
-	d.bus.Tx([]byte{op | (address & ADDR_MASK), 0}, d.buf[:2])
-	// do dummy read if needed (for mac and mii, see datasheet page 29)
+	d.buf[0] = op | (address & ADDR_MASK)
+	d.buf[1] = 0
 	if address&SPRD_MASK != 0 {
-		d.bus.Tx(d.buf[2:3], nil)
+		d.buf[2] = 0
+		d.bus.Tx(d.buf[0:3], d.buf[3:6])
+		d.disableCS()
+		return d.buf[5]
 	}
+	d.bus.Tx(d.buf[0:2], d.buf[3:5])
 	d.disableCS()
-	return d.buf[1]
+	return d.buf[4]
 }
 
-// readOp writes to a register defined in registers.go. It requires
+// writeOp writes to a register defined in registers.go. It requires
 // the ENC28J60 Bank be set beforehand.
 func (d *Dev) writeOp(op, address, data uint8) error {
 	d.enableCS()
-	err := d.bus.Tx([]byte{op | (address & ADDR_MASK), data}, nil)
+	d.buf[0] = op | (address & ADDR_MASK)
+	d.buf[1] = data
+	err := d.bus.Tx(d.buf[0:2], nil)
 	d.disableCS()
 	return err
 }
@@ -52,6 +62,21 @@ func (d *Dev) write16(addressL uint8, data uint16) {
 	d.setBank(addressL)
 	d.writeOp(WRITE_CTL_REG, addressL, uint8(data))
 	d.writeOp(WRITE_CTL_REG, addressL+1, uint8(data>>8))
+}
+
+// writeRXReadPtr advances ERXRDPT to just before the given RX-buffer
+// address, applying the ENC28J60 errata #14 workaround: ERXRDPT must
+// only ever hold an odd value, otherwise the receive hardware can
+// corrupt the circular buffer. RXSTOP_INIT is chosen odd so the
+// wrap-to-RXSTOP case also satisfies the invariant.
+func (d *Dev) writeRXReadPtr(next uint16) {
+	var v uint16
+	if next == RXSTART_INIT {
+		v = RXSTOP_INIT
+	} else {
+		v = next - 1
+	}
+	d.write16(ERXRDPTL, v)
 }
 
 // write16 reads two contiguous 8 bit addresses and returns

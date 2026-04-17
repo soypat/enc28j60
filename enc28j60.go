@@ -1,25 +1,26 @@
 package enc28j60
 
 import (
-	"machine"
-	"runtime/interrupt"
-
-	"github.com/soypat/net"
+	"net"
 
 	"time"
-
-	"tinygo.org/x/drivers"
 )
 
 // ETHERCARD_STASH Enable access to IC memory
 const ETHERCARD_STASH = false
 
+type pinOut func(b bool)
+
+type spi interface {
+	Tx(w, r []byte) error
+}
+
 // Device is the SPI interface to a ENC28J60
 type Dev struct {
 	// Chip select pin
-	CSB machine.Pin
+	CSB pinOut
 	// interrupt state
-	is interrupt.State
+
 	// Bank saves last memory bank accessed by read/write ops.
 	Bank uint8
 	// Houses ERDPTL register data pointing to next packet position in buffer.
@@ -31,11 +32,11 @@ type Dev struct {
 	// mac address
 	macaddr net.HardwareAddr
 	// SPI bus (requires chip select to be usable).
-	bus drivers.SPI
+	bus spi
 }
 
 // NewSPI returns a new device driver. The SPI is configured in this call
-func New(csb machine.Pin, spi drivers.SPI) *Dev {
+func New(csb pinOut, spi spi) *Dev {
 	return &Dev{
 		CSB:  csb, // chip select
 		bus:  spi,
@@ -49,7 +50,6 @@ func (d *Dev) Init(macaddr []byte) error {
 		return ErrBadMac
 	}
 	d.macaddr = macaddr
-	dbp("cfg call w/mac:", macaddr)
 	d.configure(macaddr)
 	if d.GetRev() == 0 {
 		return ErrBadRev
@@ -65,7 +65,6 @@ func (d *Dev) readBuffer(data []byte) {
 	d.bus.Tx(d.buf[:1], nil)
 	d.bus.Tx(nil, data)
 	d.disableCS()
-	dbp("read from ebuff", data)
 }
 
 // write data to buffer
@@ -74,7 +73,6 @@ func (d *Dev) writeBuffer(data []byte) {
 	d.buf[0] = WRITE_BUF_MEM
 	d.bus.Tx(append(d.buf[:1], data...), nil)
 	d.disableCS()
-	dbp("write to ebuff", data)
 }
 
 // ResetChip performs a soft reset of the ENC28J60 device

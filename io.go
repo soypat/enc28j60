@@ -1,10 +1,7 @@
 package enc28j60
 
 import (
-	"runtime/interrupt"
 	"time"
-
-	"github.com/soypat/ether-swtch/hex"
 )
 
 // the ENC28J60 has 4 banks (0 through 3). It can only read/write to
@@ -33,13 +30,11 @@ func (d *Dev) readOp(op, address uint8) uint8 {
 
 // readOp writes to a register defined in registers.go. It requires
 // the ENC28J60 Bank be set beforehand.
-func (d *Dev) writeOp(op, address, data uint8) {
+func (d *Dev) writeOp(op, address, data uint8) error {
 	d.enableCS()
 	err := d.bus.Tx([]byte{op | (address & ADDR_MASK), data}, nil)
-	if err != nil {
-		dbp(err.Error(), []byte{op})
-	}
 	d.disableCS()
+	return err
 }
 
 func (d *Dev) read(address uint8) uint8 {
@@ -96,32 +91,15 @@ func (d *Dev) phyRead(address uint8) uint16 {
 // enableCS enables SPI communication on bus. Disables Interrupts.
 // do not call enableCS twice before calling disable
 func (d *Dev) enableCS() {
-	d.is = interrupt.Disable()
-	d.CSB.Low()
+	d.CSB(false)
 }
 
 // disableCS ends SPI communication on bus
 // always call disableCS after calling enable once
 // critical part done
 func (d *Dev) disableCS() {
-	d.CSB.High()
-	interrupt.Restore(d.is)
+	d.CSB(true)
 }
 
 // SDB enables serial print debugging of enc28j60 library
 var SDB bool
-
-// debug serial print. If SDB is set to false then it is not compiled unless compiler cannot determine
-// SDB does not change
-func dbp(msg string, datas ...[]byte) {
-	if SDB {
-		print(msg)
-		for d := range datas {
-			print(" 0x" + string(hex.Bytes(datas[d])))
-			// for i := 0; i < len(datas[d]); i++ {
-			// 	print(string(hex.Byte(datas[d][i])))
-			// }
-		}
-		println()
-	}
-}

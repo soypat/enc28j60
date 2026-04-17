@@ -3,8 +3,6 @@ package enc28j60
 import (
 	"io"
 	"time"
-
-	swtch "github.com/soypat/ether-swtch"
 )
 
 type Packet struct {
@@ -13,8 +11,7 @@ type Packet struct {
 	end    uint16
 }
 
-func (d *Dev) NextPacket() (swtch.Reader, error) {
-	dbp("NextPacket")
+func (d *Dev) NextPacket() (io.Reader, error) {
 	var err error
 	for d.read(EPKTCNT) == 0 { // loop until a packet is received.
 		time.Sleep(time.Millisecond)
@@ -41,7 +38,6 @@ func (d *Dev) NextPacket() (swtch.Reader, error) {
 }
 
 func (p *Packet) Discard() error {
-	dbp("DiscardPacket")
 	if p.cursor != p.end {
 		p.cursor = p.end
 		p.ic.writeOp(BIT_FIELD_SET, ECON2, ECON2_PKTDEC)
@@ -49,8 +45,7 @@ func (p *Packet) Discard() error {
 	return nil
 }
 
-func (p *Packet) Read(buff []byte) (n uint16, err error) {
-	dbp("ReadPacket")
+func (p *Packet) Read(buff []byte) (n int, err error) {
 	// total remaining packet length
 	plen := p.end - p.cursor
 	if plen == 0 {
@@ -73,7 +68,7 @@ func (p *Packet) Read(buff []byte) (n uint16, err error) {
 		p.ic.writeOp(BIT_FIELD_SET, ECON2, ECON2_PKTDEC)
 		err = io.EOF
 	}
-	return plen, err
+	return int(plen), err
 }
 
 func (d *Dev) Write(buff []byte) (uint16, error) {
@@ -96,7 +91,6 @@ func (d *Dev) Write(buff []byte) (uint16, error) {
 }
 
 func (d *Dev) Flush() error {
-	dbp("send response")
 	d.write16(ETXNDL, TXSTART_INIT+d.tcursor-1) // subtract WBM spurious increment
 	// send the contents of the transmit buffer onto the network
 	d.writeOp(BIT_FIELD_SET, ECON1, ECON1_TXRTS)

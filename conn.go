@@ -11,10 +11,22 @@ type Packet struct {
 	end    uint16
 }
 
+// maxRXPolls bounds NextPacket's wait for a frame to arrive. At 1ms
+// between polls this gives ~1s of headroom before reporting a deadline.
+const maxRXPolls = 1000
+
 func (d *Dev) NextPacket() (io.Reader, error) {
 	var err error
-	for d.read(EPKTCNT) == 0 { // loop until a packet is received.
+	got := false
+	for i := 0; i < maxRXPolls; i++ {
+		if d.read(EPKTCNT) != 0 {
+			got = true
+			break
+		}
 		time.Sleep(time.Millisecond)
+	}
+	if !got {
+		return nil, ErrRXDeadlineExceeded
 	}
 	p := &Packet{ic: d} // Weird bug when creating Packet before read loop. LLVM on AVR is buggy and ic will be nil afterwards.
 	// Set the read pointer to the start of the next packet

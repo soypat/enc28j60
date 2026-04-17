@@ -86,31 +86,46 @@ func (d *Dev) read16(addressL uint8) uint16 {
 	return uint16(d.readOp(READ_CTL_REG, addressL)) + uint16(d.readOp(READ_CTL_REG, addressL+1))<<8
 }
 
-func (d *Dev) phyWrite(address uint8, data uint16) {
+// maxPHYPolls bounds the MISTAT.BUSY polling loop. A PHY register
+// access takes ~10.24us per datasheet; at 15us between polls, 200
+// iterations gives ~3ms of headroom before giving up.
+const maxPHYPolls = 200
+
+func (d *Dev) phyWrite(address uint8, data uint16) error {
 	// set the PHY register address. this begins the transaction
 	d.write(MIREGADR, address)
 	// write the PHY data
 	d.write16(MIWRL, data)
 	// wait until the PHY write completes
-	for d.read(MISTAT)&MISTAT_BUSY != 0 {
+	for i := 0; i < maxPHYPolls; i++ {
+		if d.read(MISTAT)&MISTAT_BUSY == 0 {
+			return nil
+		}
 		time.Sleep(time.Microsecond * 15)
 	}
+	return ErrIO
 }
 
-func (d *Dev) phyRead(address uint8) uint16 {
+func (d *Dev) phyRead(address uint8) (uint16, error) {
 	// set the PHY register address
 	d.write(MIREGADR, address)
 	d.writeOp(BIT_FIELD_SET, MICMD, MICMD_MIIRD)
-	// Poll the MISTAT.BUSY bit to be
-	// certain that the operation is complete.
-	for d.read(MISTAT)&MISTAT_BUSY != 0 {
+	// Poll the MISTAT.BUSY bit to be certain that the operation is complete.
+	var done bool
+	for i := 0; i < maxPHYPolls; i++ {
+		if d.read(MISTAT)&MISTAT_BUSY == 0 {
+			done = true
+			break
+		}
 		time.Sleep(time.Microsecond * 15)
 	}
 	// set bank 2 again
 	d.setBank(MICMD)
 	d.writeOp(BIT_FIELD_CLR, MICMD, MICMD_MIIRD)
-	// write the PHY data
-	return d.read16(MIRDL)
+	if !done {
+		return 0, ErrIO
+	}
+	return d.read16(MIRDL), nil
 }
 
 // enableCS enables SPI communication on bus. Disables Interrupts.

@@ -48,7 +48,9 @@ func (d *Dev) Init(macaddr []byte) error {
 		return ErrBadMac
 	}
 	copy(d.macaddr[:], macaddr)
-	d.configure(d.macaddr[:])
+	if err := d.configure(d.macaddr[:]); err != nil {
+		return err
+	}
 	if d.GetRev() == 0 {
 		return ErrBadRev
 	}
@@ -92,7 +94,7 @@ func (d *Dev) clkOut(clk uint8) {
 // Init initializes communication and device.
 //
 // macaddr is of length 6.
-func (d *Dev) configure(macaddr []byte) {
+func (d *Dev) configure(macaddr []byte) error {
 	d.ResetChip()
 	time.Sleep(50 * time.Millisecond)
 
@@ -166,13 +168,16 @@ func (d *Dev) configure(macaddr []byte) {
 	d.write(MAADR1, macaddr[4])
 	d.write(MAADR0, macaddr[5])
 	// no loopback of transmitted frames
-	d.phyWrite(PHCON2, PHCON2_HDLDIS)
+	if err := d.phyWrite(PHCON2, PHCON2_HDLDIS); err != nil {
+		return err
+	}
 	// switch to bank 0
 	d.setBank(ECON1)
 	// enable interrutps
 	d.writeOp(BIT_FIELD_SET, EIE, EIE_INTIE|EIE_PKTIE)
 	// enable packet reception
 	d.writeOp(BIT_FIELD_SET, ECON1, ECON1_RXEN)
+	return nil
 }
 
 func (d *Dev) GetRev() uint8 {

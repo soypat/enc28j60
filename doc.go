@@ -34,7 +34,7 @@ must be no smaller than 60 bytes (64 counting the CRC sum). The host must
 generate padding as the IC will not add padding to the packet before transmitting. (5.1.6)
 
 The IC will check CRC of incoming packets. Packets with invalid CRC will automatically be
-discarded if ERXFCON.CRCEN is set. Host can also determine if recieved packets are valid
+discarded if ERXFCON.CRCEN is set. Host can also determine if received packets are valid
 by reading the recieve status vector (see section 7.2). CRC sum field generation by IC
 is set by default and so should not have to be filled in by Host (5.1.7)
 
